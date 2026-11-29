@@ -1,6 +1,6 @@
 // Minimal service worker: caches the app shell only. Patient data (/api) is NEVER cached.
-const CACHE = 'clinic-shell-v1';
-const SHELL = ['/', '/styles.css', '/js/core.js', '/js/dashboard.js', '/js/patients.js', '/js/followups.js', '/js/analytics.js', '/js/admin.js', '/js/boot.js', '/vendor/chart.umd.js', '/icon.svg'];
+const CACHE = 'clinic-shell-v2';
+const SHELL = ['/', '/styles.css', '/js/core.js', '/js/dashboard.js', '/js/patients.js', '/js/followups.js', '/js/analytics.js', '/js/admin.js', '/js/boot.js', '/vendor/chart.umd.js', '/vendor/qrcode.js', '/icon.svg'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

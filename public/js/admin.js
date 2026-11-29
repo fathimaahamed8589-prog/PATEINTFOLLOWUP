@@ -22,6 +22,10 @@
       <div class="card"><h2>🧾 Audit log <span class="small muted">last 200 events</span></h2><div class="tbl-wrap" style="max-height:340px;overflow:auto"><table><thead><tr><th>When (UTC)</th><th>User</th><th>Action</th><th>Detail</th></tr></thead><tbody>
         ${audit.map(a => h`<tr><td class="nowrap small">${a.at}</td><td>${a.username || '—'}</td><td>${a.action}${a.entity ? ' · ' + a.entity + (a.entity_id ? ' ' + a.entity_id : '') : ''}</td><td class="small muted">${a.detail || ''}</td></tr>`)}</tbody></table></div></div>
       </div><div class="stack">
+      <div class="card"><h2>📲 Share this app (QR code)</h2><div style="text-align:center"><div id="qr" style="display:inline-block;background:#fff;padding:10px;border-radius:12px"></div>
+        <p class="small muted" id="qrurl" style="word-break:break-all;margin:8px 0"></p></div>
+        <div class="row"><button class="btn" id="qrcopy">Copy link</button><a class="btn wa" id="qrwa" target="_blank" rel="noopener">💬 Send on WhatsApp</a><button class="btn" id="qrprint">🖨 Print</button></div>
+        <p class="small muted">Scan with the phone camera to open the app. On iPhone: Share → Add to Home Screen. The code shows the address you are using right now — open Admin from the live (deployed) address to get the right one.</p></div>
       <div class="card"><h2>💾 Backups & export</h2><p class="small muted">A full database snapshot is created automatically every day (the last 30 are kept). Download a copy regularly and keep it somewhere safe (Google Drive / external disk).</p>
         <div class="row" style="margin-bottom:10px"><button class="btn primary" id="bnow">Back up now</button><button class="btn" id="ex1">⬇ All records (Excel)</button><button class="btn" id="ex2">⬇ JSON</button></div>
         <div class="tbl-wrap" style="max-height:260px;overflow:auto"><table><tbody>${backups.length ? backups.slice(0, 15).map(b => h`<tr><td class="small">${b.file}<div class="muted">${kb(b.size)}</div></td><td class="right"><button class="btn sm" data-b="${b.file}">⬇</button></td></tr>`) : h`<tr><td class="muted">No backups yet.</td></tr>`}</tbody></table></div></div>
@@ -31,6 +35,12 @@
 
     if ($('#mypw', el)) $('#mypw', el).onclick = () => App.changePasswordModal();
     $('#sf', el).onsubmit = async e => { e.preventDefault(); const d = App.formData(e.target); try { await App.put('/admin/settings', d); App.state.cfg = await App.get('/config'); App.toast('Settings saved', 'ok'); } catch (ex) { App.err(ex); } };
+    const url = location.origin + '/';
+    const q = qrcode(0, 'M'); q.addData(url); q.make(); $('#qr', el).innerHTML = q.createSvgTag({ cellSize: 5, margin: 0, scalable: true });
+    $('#qr svg', el).style.cssText = 'width:200px;height:200px'; $('#qrurl', el).textContent = url;
+    $('#qrwa', el).href = 'https://wa.me/?text=' + encodeURIComponent('Clinic Patient Follow-up app: ' + url + '\n(iPhone: open in Safari → Share → Add to Home Screen)');
+    $('#qrcopy', el).onclick = () => navigator.clipboard.writeText(url).then(() => App.toast('Link copied', 'ok')).catch(() => App.toast(url));
+    $('#qrprint', el).onclick = () => window.print();
     $('#bnow', el).onclick = async () => { try { await App.post('/admin/backups'); App.toast('Backup created', 'ok'); App.render(); } catch (e) { App.err(e); } };
     $('#ex1', el).onclick = () => App.download('/admin/export/all?format=xlsx'); $('#ex2', el).onclick = () => App.download('/admin/export/all?format=json');
     $$('[data-b]', el).forEach(b => b.onclick = () => App.download('/admin/backups/' + encodeURIComponent(b.dataset.b)));
