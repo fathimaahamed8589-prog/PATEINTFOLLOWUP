@@ -55,6 +55,9 @@ const CONSULT_ONLY = [
 
 function seedIfEmpty() {
   if (process.env.SEED_DEMO === 'false') return;
+  // Load the sample data only once, ever — so clearing it is permanent (restarts/redeploys won't bring it back).
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'demo_seeded'").get()) return;
+  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('demo_seeded', ?)").run(today());
   if (db.prepare('SELECT COUNT(*) n FROM patients').get().n > 0) return;
   const t = today();
   const admin = db.prepare("SELECT id, username FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get();
