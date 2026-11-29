@@ -1,0 +1,12 @@
+# One-click deploy on Render.com (Starter plan needed for the persistent disk).
+services:
+  - type: web
+    name: clinic-followup
+    runtime: docker
+    plan: starter
+    healthCheckPath: /
+    disk: { name: clinic-data, mountPath: /data, sizeGB: 5 }
+    envVars:
+      - { key: ADMIN_PASSWORD, sync: false }
+      - { key: SEED_DEMO, value: "false" }
+      - { key: CLINIC_TZ, value: Asia/Kolkata }

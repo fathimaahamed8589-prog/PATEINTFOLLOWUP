@@ -1,0 +1,23 @@
+{
+  "name": "clinic-followup",
+  "version": "1.0.0",
+  "description": "Patient Procedure Tracking & Follow-up Management System (dermatology & cosmetology clinic)",
+  "main": "server/index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning test/smoke.js"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "chart.js": "^4.6.2",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "pdfkit": "^0.21.0"
+  }
+}
