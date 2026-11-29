@@ -7,7 +7,7 @@
     const [users, backups, audit] = await Promise.all([App.get('/admin/users'), App.get('/admin/backups'), App.get('/admin/audit')]);
     const s = App.state.cfg.settings; const me = App.state.user;
     const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-    App.html(el, h`<div class="page-head"><div><h1>Admin</h1><div class="sub">Staff access, reminders, backups and privacy controls.</div></div><button class="btn" id="mypw">🔑 Change my password</button></div>
+    App.html(el, h`<div class="page-head"><div><h1>Admin</h1><div class="sub">Staff access, reminders, backups and privacy controls.</div></div>${App.state.cfg.login_required ? h`<button class="btn" id="mypw">🔑 Change my password</button>` : ''}</div>
       <div class="cols"><div class="stack">
       <div class="card"><h2>👤 Staff & roles <button class="btn sm primary" id="uadd">＋ Add user</button></h2>
         <div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
@@ -29,7 +29,7 @@
       <div class="card"><h2 style="color:var(--red)">⚠ Danger zone</h2><p class="small muted">Remove ALL patients, visits and follow-ups — e.g. to clear the sample data before real use. A backup is taken first.</p><button class="btn danger" id="clr">Clear all patient data…</button></div>
       </div></div>`);
 
-    $('#mypw', el).onclick = () => App.changePasswordModal();
+    if ($('#mypw', el)) $('#mypw', el).onclick = () => App.changePasswordModal();
     $('#sf', el).onsubmit = async e => { e.preventDefault(); const d = App.formData(e.target); try { await App.put('/admin/settings', d); App.state.cfg = await App.get('/config'); App.toast('Settings saved', 'ok'); } catch (ex) { App.err(ex); } };
     $('#bnow', el).onclick = async () => { try { await App.post('/admin/backups'); App.toast('Backup created', 'ok'); App.render(); } catch (e) { App.err(e); } };
     $('#ex1', el).onclick = () => App.download('/admin/export/all?format=xlsx'); $('#ex2', el).onclick = () => App.download('/admin/export/all?format=json');

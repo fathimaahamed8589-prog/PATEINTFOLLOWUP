@@ -59,7 +59,7 @@ api.get('/config', (req, res) => res.json({
   today: today(), user: req.user, settings: (({ clinic_name, wa_template, wa_template_overdue, reminder_days, clinic_phone }) => ({ clinic_name, wa_template, wa_template_overdue, reminder_days, clinic_phone }))(D.getSettings()),
   procedures: db.prepare('SELECT name, grp FROM procedures WHERE active = 1 ORDER BY id').all(),
   fu_statuses: S.FU_STATUSES, fu_open: S.FU_OPEN, reasons: S.REASONS,
-  perms: A.PERMS[req.user.role],
+  perms: A.PERMS[req.user.role], login_required: A.LOGIN_REQUIRED,
 }));
 
 // ---------- dashboard / notifications / calendar ----------

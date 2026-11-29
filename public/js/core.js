@@ -196,17 +196,17 @@
       return `<a data-nav="${k}" href="#/${k === 'home' ? '' : k}"><span class="ic">${n[1]}</span>${n[2].replace('Daily ', '')}${k === 'followups' ? '<span class="badge hidden" data-badge="followups"></span>' : ''}</a>`;
     }).join('');
     $('#root').innerHTML = `<div id="app"><aside class="side"><div class="brand"><div class="logo">✚</div><span>${esc(cfg.settings.clinic_name)}</span></div>${side}<div class="spacer"></div>
-      <div class="small muted" style="padding:8px 12px">${esc(user.name)}<br>${esc(user.role)}</div><a class="nav" href="#" data-logout>🚪 Sign out</a></aside>
+      ${cfg.login_required ? `<div class="small muted" style="padding:8px 12px">${esc(user.name)}<br>${esc(user.role)}</div><a class="nav" href="#" data-logout>🚪 Sign out</a>` : ''}</aside>
       <div class="main"><div class="top"><div class="search"><input id="gsearch" type="search" placeholder="Search name, mobile, ID, procedure, date…" autocomplete="off"></div>
       <button class="btn sm" data-more title="Menu">☰</button></div><div class="content"><div id="alertslot"></div><div id="page"></div></div></div><nav class="bottom">${mob}</nav></div>`;
     $$('[data-logout]').forEach(a => a.onclick = async e => { e.preventDefault(); await App.post('/auth/logout').catch(() => {}); location.hash = ''; location.reload(); });
     $$('[data-more]').forEach(a => a.onclick = e => {
       e.preventDefault();
       const m = App.modal('Menu', h`<div class="stack">${items.map(([k, ic, label]) => h`<a class="btn" style="width:100%;justify-content:flex-start" href="#/${k === 'home' ? '' : k}" data-close>${ic} ${label}</a>`)}
-        <a class="btn" style="width:100%;justify-content:flex-start" href="#" id="m-pw">🔑 Change password</a><a class="btn danger" style="width:100%;justify-content:flex-start" href="#" id="m-out">🚪 Sign out (${user.name})</a></div>`, { noFocus: true });
+        ${cfg.login_required ? h`<a class="btn" style="width:100%;justify-content:flex-start" href="#" id="m-pw">🔑 Change password</a><a class="btn danger" style="width:100%;justify-content:flex-start" href="#" id="m-out">🚪 Sign out (${user.name})</a>` : ''}</div>`, { noFocus: true });
       m.el.addEventListener('click', ev => { if (ev.target.closest('[data-close]')) m.close(); });
-      m.$('#m-out').onclick = async ev => { ev.preventDefault(); await App.post('/auth/logout').catch(() => {}); location.reload(); };
-      m.$('#m-pw').onclick = ev => { ev.preventDefault(); m.close(); App.changePasswordModal(); };
+      if (m.$('#m-out')) m.$('#m-out').onclick = async ev => { ev.preventDefault(); await App.post('/auth/logout').catch(() => {}); location.reload(); };
+      if (m.$('#m-pw')) m.$('#m-pw').onclick = ev => { ev.preventDefault(); m.close(); App.changePasswordModal(); };
     });
     App.initSearch();
     App.refreshAlerts().then(() => { App.html($('#alertslot'), App.alertBarHtml()); wireAlertBtn(); App.maybeNotify(); });

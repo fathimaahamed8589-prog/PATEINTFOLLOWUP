@@ -43,7 +43,7 @@ npm install
 npm start            # http://localhost:3000
 npm test             # end-to-end API tests
 ```
-First login: `admin` / `ChangeMe@123` (forced change). Sample data + demo users (`doctor`, `reception` / `Demo@12345`) load on first run.
+Login is **off by default** (the app opens straight to the dashboard). To turn the sign-in screen and roles back on, set `REQUIRE_LOGIN=true` (first login `admin` / `ChangeMe@123`, forced change). Sample data + demo users (`doctor`, `reception` / `Demo@12345`) load on first run.
 **Before real use:** Admin → *Clear all patient data* (or set `SEED_DEMO=false` for a fresh deployment) and disable/reset demo users.
 
 ## 6. Deploy

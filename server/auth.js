@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { db, audit } = require('./db');
 
 const COOKIE = 'cf_session';
+const LOGIN_REQUIRED = process.env.REQUIRE_LOGIN === 'true'; // default: no login screen
 const IDLE_MS = 12 * 60 * 60 * 1000;      // sliding 12h
 const ABSOLUTE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -68,6 +69,10 @@ function loadUser(req, res, next) {
       db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(row.token_hash);
     }
   }
+  if (!req.user && !LOGIN_REQUIRED) { // open mode: everyone acts as the clinic admin
+    const a = db.prepare("SELECT id, username, name, role FROM users WHERE role = 'admin' AND active = 1 ORDER BY id LIMIT 1").get();
+    if (a) req.user = { ...a, must_change_password: false };
+  }
   next();
 }
 function requireLogin(req, res, next) {
@@ -125,5 +130,5 @@ function login(req, res) {
 
 module.exports = {
   hashPassword, verifyPassword, passwordProblem, loadUser, requireLogin, need, can, csrfGuard,
-  login, destroySession, createSession, PERMS, parseCookies, COOKIE,
+  login, LOGIN_REQUIRED, destroySession, createSession, PERMS, parseCookies, COOKIE,
 };
