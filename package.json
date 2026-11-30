@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
+    "purge-demo": "node --disable-warning=ExperimentalWarning server/purge-demo.js",
     "test": "node --disable-warning=ExperimentalWarning test/smoke.js"
   },
   "license": "UNLICENSED",

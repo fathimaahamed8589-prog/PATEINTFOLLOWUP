@@ -43,15 +43,15 @@ npm install
 npm start            # http://localhost:3000
 npm test             # end-to-end API tests
 ```
-Login is **off by default** (the app opens straight to the dashboard). To turn the sign-in screen and roles back on, set `REQUIRE_LOGIN=true` (first login `admin` / `ChangeMe@123`, forced change). Sample data + demo users (`doctor`, `reception` / `Demo@12345`) load on first run.
-**Before real use:** Admin → *Clear all patient data* (or set `SEED_DEMO=false` for a fresh deployment) and disable/reset demo users.
+Login is **off by default** (the app opens straight to the dashboard). To turn the sign-in screen and roles back on, set `REQUIRE_LOGIN=true` (first login `admin` / `ChangeMe@123`, forced change).  The app starts with an **empty** database — no sample data is ever generated.
+**Upgrading an old database that still has the former sample patients:** run `npm run purge-demo` (dry run), then `npm run purge-demo -- --apply` (backs up first; deletes only records whose name *and* mobile exactly match the old samples). Older installs may also still have `doctor` / `reception` users (password `Demo@12345`) — disable or reset them in Admin → Users.
 
 ## 6. Deploy
 * **Render:** connect the repo → uses `render.yaml` (Docker + 5 GB disk at `/data`); set `ADMIN_PASSWORD`.
-* **Any Docker host:** `docker build -t clinic . && docker run -p 3000:3000 -v clinicdata:/data -e ADMIN_PASSWORD='…' -e SEED_DEMO=false clinic`
+* **Any Docker host:** `docker build -t clinic . && docker run -p 3000:3000 -v clinicdata:/data -e ADMIN_PASSWORD='…' clinic`
 * Put it behind HTTPS (hosts do this automatically). On iPhone/iPad: open in Safari → Share → *Add to Home Screen*.
 
-Environment: `PORT`, `DATA_DIR`, `BACKUP_DIR`, `BACKUP_KEEP` (30), `CLINIC_TZ` (Asia/Kolkata), `ADMIN_PASSWORD`, `SEED_DEMO`.
+Environment: `PORT`, `DATA_DIR`, `BACKUP_DIR`, `BACKUP_KEEP` (30), `CLINIC_TZ` (Asia/Kolkata), `ADMIN_PASSWORD`.
 
 ## 7. Roles
 **Admin** everything · **Doctor** patients, analytics, reports, deletions · **Staff** registration, daily entry, follow-ups only.

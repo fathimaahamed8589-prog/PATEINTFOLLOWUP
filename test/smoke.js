@@ -2,7 +2,7 @@
 // End-to-end API test on a throwaway database: auth, roles, follow-up automation, analytics, exports.
 const os = require('os'), path = require('path'), fs = require('fs'), assert = require('assert');
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'clinic-test-'));
-process.env.REQUIRE_LOGIN = 'true'; process.env.SEED_DEMO = 'false'; process.env.ADMIN_PASSWORD = 'Test#Pass123';
+process.env.REQUIRE_LOGIN = 'true'; process.env.ADMIN_PASSWORD = 'Test#Pass123';
 const { start } = require('../server/index');
 const D = require('../server/db');
 

@@ -30,7 +30,7 @@
         <div class="row" style="margin-bottom:10px"><button class="btn primary" id="bnow">Back up now</button><button class="btn" id="ex1">⬇ All records (Excel)</button><button class="btn" id="ex2">⬇ JSON</button></div>
         <div class="tbl-wrap" style="max-height:260px;overflow:auto"><table><tbody>${backups.length ? backups.slice(0, 15).map(b => h`<tr><td class="small">${b.file}<div class="muted">${kb(b.size)}</div></td><td class="right"><button class="btn sm" data-b="${b.file}">⬇</button></td></tr>`) : h`<tr><td class="muted">No backups yet.</td></tr>`}</tbody></table></div></div>
       <div class="card"><h2>🔒 Privacy & data protection</h2><ul class="small" style="padding-left:18px;margin:0;line-height:1.7"><li>Patient consent is recorded at registration (DPDP Act, 2023).</li><li>Every sign-in, view, export and change is logged above.</li><li>Role-based access; sessions expire after 12 h of inactivity.</li><li>Data is stored server-side (not in the browser) and served over HTTPS.</li><li>Patients may request correction or erasure — use Patient → Edit / Delete (admin).</li></ul></div>
-      <div class="card"><h2 style="color:var(--red)">⚠ Danger zone</h2><p class="small muted">Remove ALL patients, visits and follow-ups — e.g. to clear the sample data before real use. A backup is taken first.</p><button class="btn danger" id="clr">Clear all patient data…</button></div>
+      <div class="card"><h2 style="color:var(--red)">⚠ Danger zone</h2><p class="small muted">Remove ALL patients, visits and follow-ups — e.g. to start fresh. A backup is taken first.</p><button class="btn danger" id="clr">Clear all patient data…</button></div>
       </div></div>`);
 
     if ($('#mypw', el)) $('#mypw', el).onclick = () => App.changePasswordModal();

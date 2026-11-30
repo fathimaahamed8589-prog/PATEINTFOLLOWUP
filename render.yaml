@@ -8,5 +8,4 @@ services:
     disk: { name: clinic-data, mountPath: /data, sizeGB: 5 }
     envVars:
       - { key: ADMIN_PASSWORD, sync: false }
-      - { key: SEED_DEMO, value: "false" }
       - { key: CLINIC_TZ, value: Asia/Kolkata }
