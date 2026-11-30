@@ -230,7 +230,11 @@ api.post('/admin/clear-clinical-data', A.need('admin'), wrap((req, res) => {
   if ((req.body || {}).confirm !== 'DELETE') return res.status(400).json({ error: 'Type DELETE to confirm.' });
   const f = D.backupNow('before-clear');
   D.tx(() => { for (const t of ['followup_log', 'followups', 'visits', 'treatments', 'patients']) db.prepare(`DELETE FROM ${t}`).run();
-    db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('patients','visits','treatments','followups','followup_log')").run(); });
+    db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('patients','visits','treatments','followups','followup_log')").run();
+    // Also remove leftovers of the sample data: audit entries about patient records, and the demo users (never the admin).
+    db.prepare("DELETE FROM audit_log WHERE entity IN ('patient','visit','treatment','followup') OR action LIKE 'patient%' OR action LIKE 'visit%' OR action LIKE 'followup%'").run();
+    const demo = db.prepare("SELECT id FROM users WHERE role != 'admin' AND username IN ('doctor','reception') AND name IN ('Dr. Demo Doctor','Demo Receptionist')").all();
+    for (const u of demo) { db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id); db.prepare('DELETE FROM users WHERE id = ?').run(u.id); } });
   log(req, 'clinical_data_cleared', 'system', null, `backup ${path.basename(f)}`); res.json({ ok: true, backup: path.basename(f) });
 }));
 api.get('/admin/audit', A.need('admin'), wrap((req, res) => res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 200').all())));
