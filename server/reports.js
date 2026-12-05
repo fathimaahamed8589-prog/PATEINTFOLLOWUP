@@ -1,7 +1,6 @@
 'use strict';
 // Report builders (return a plain table) + renderers for Excel, PDF and CSV.
-const ExcelJS = require('exceljs');
-const PDFDocument = require('pdfkit');
+// Heavy libraries are loaded only when an export is requested (keeps server start-up fast and crash-proof).
 const { all, today, getSettings } = require('./db');
 const { dailyRegister, listFollowups, getPatient } = require('./service');
 const { procedureAnalysis } = require('./analytics');
@@ -104,6 +103,7 @@ async function buildReport(type, q) {
 const cell = (c, v) => (v == null ? '' : c.money ? inr(v) : String(v));
 
 async function toXlsx(rep) {
+  const ExcelJS = require('exceljs');
   const wb = new ExcelJS.Workbook();
   wb.creator = (await getSettings()).clinic_name;
   const ws = wb.addWorksheet('Report', { views: [{ state: 'frozen', ySplit: 3 }] });
@@ -137,6 +137,7 @@ function toCsv(rep) {
 }
 
 async function toPdf(rep) {
+  const PDFDocument = require('pdfkit');
   const clinic = (await getSettings()).clinic_name;
   return new Promise((resolve, reject) => {
     const landscape = rep.columns.length > 7;

@@ -1,7 +1,6 @@
 'use strict';
 const path = require('path');
 const express = require('express');
-const ExcelJS = require('exceljs');
 const D = require('./db');
 const { all, get, run, insert, audit, today } = D;
 const A = require('./auth');
@@ -228,6 +227,7 @@ api.get('/admin/export/all', A.need('admin'), wrap(async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="clinic-full-backup-${today()}.json"`);
     return res.json(out);
   }
+  const ExcelJS = require('exceljs');
   const wb = new ExcelJS.Workbook();
   for (const t of tables) {
     const rows = await all(`SELECT * FROM ${t} ORDER BY id`); const ws = wb.addWorksheet(t);
