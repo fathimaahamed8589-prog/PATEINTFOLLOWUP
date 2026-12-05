@@ -2,20 +2,20 @@
 // Report builders (return a plain table) + renderers for Excel, PDF and CSV.
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
-const { db, today, getSettings } = require('./db');
+const { all, today, getSettings } = require('./db');
 const { dailyRegister, listFollowups, getPatient } = require('./service');
 const { procedureAnalysis } = require('./analytics');
 
 const inr = n => '₹' + Math.round(n || 0).toLocaleString('en-IN');
 const col = (key, label, extra = {}) => ({ key, label, ...extra });
 
-function buildReport(type, q) {
+async function buildReport(type, q) {
   const t = today();
   const from = q.from || t, to = q.to || from;
   switch (type) {
     case 'daily-register': {
       const date = q.date || q.from || t;
-      const { summary, visits } = dailyRegister(date);
+      const { summary, visits } = await dailyRegister(date);
       let rows = visits.slice().reverse();
       if (q.procedure) rows = rows.filter(v => v.procedure === q.procedure);
       return {
@@ -32,11 +32,11 @@ function buildReport(type, q) {
     case 'revenue': {
       const params = [from, to]; let pf = '';
       if (q.procedure) { pf = 'AND procedure = ?'; params.push(q.procedure); }
-      const rows = db.prepare(`SELECT visit_date date, COUNT(DISTINCT patient_id) patients,
-          SUM(CASE WHEN visit_type='procedure' THEN 1 ELSE 0 END) procedures,
-          SUM(CASE WHEN payment_mode='Cash' THEN amount ELSE 0 END) cash, SUM(CASE WHEN payment_mode='UPI' THEN amount ELSE 0 END) upi,
-          SUM(CASE WHEN payment_mode='Card' THEN amount ELSE 0 END) card, SUM(amount) total
-          FROM visits WHERE visit_date >= ? AND visit_date <= ? ${pf} GROUP BY visit_date ORDER BY visit_date`).all(...params);
+      const rows = await all(`SELECT visit_date AS date, COUNT(DISTINCT patient_id) AS patients,
+          SUM(CASE WHEN visit_type='procedure' THEN 1 ELSE 0 END) AS procedures,
+          SUM(CASE WHEN payment_mode='Cash' THEN amount ELSE 0 END) AS cash, SUM(CASE WHEN payment_mode='UPI' THEN amount ELSE 0 END) AS upi,
+          SUM(CASE WHEN payment_mode='Card' THEN amount ELSE 0 END) AS card, SUM(amount) AS total
+          FROM visits WHERE visit_date >= ? AND visit_date <= ? ${pf} GROUP BY visit_date ORDER BY visit_date`, ...params);
       const sum = k => rows.reduce((s, r) => s + (r[k] || 0), 0);
       return {
         title: `Revenue Report — ${from} to ${to}`, subtitle: `${q.procedure ? 'Procedure: ' + q.procedure + ' · ' : ''}Total collection ${inr(sum('total'))}`,
@@ -46,7 +46,7 @@ function buildReport(type, q) {
       };
     }
     case 'procedures': {
-      const rows = procedureAnalysis(from, to, q.procedure);
+      const rows = await procedureAnalysis(from, to, q.procedure);
       const sum = k => rows.reduce((s, r) => s + (r[k] || 0), 0);
       return {
         title: `Procedure-wise Report — ${from} to ${to}`, subtitle: `Total procedure revenue ${inr(sum('revenue'))}`,
@@ -59,10 +59,10 @@ function buildReport(type, q) {
     case 'procedure-log': {
       const params = [from, to]; let pf = '';
       if (q.procedure) { pf = 'AND v.procedure = ?'; params.push(q.procedure); }
-      const rows = db.prepare(`SELECT v.visit_date, p.pid, p.name patient_name, v.procedure, v.session_no, v.amount, v.payment_mode, v.next_visit_date, v.remarks,
+      const rows = await all(`SELECT v.visit_date, p.pid, p.name AS patient_name, v.procedure, v.session_no, v.amount, v.payment_mode, v.next_visit_date, v.remarks,
           t.planned_sessions, t.completed_sessions, t.status
           FROM visits v JOIN patients p ON p.id = v.patient_id LEFT JOIN treatments t ON t.id = v.treatment_id
-          WHERE v.visit_type = 'procedure' AND v.visit_date >= ? AND v.visit_date <= ? ${pf} ORDER BY v.visit_date, v.id`).all(...params);
+          WHERE v.visit_type = 'procedure' AND v.visit_date >= ? AND v.visit_date <= ? ${pf} ORDER BY v.visit_date, v.id`, ...params);
       return {
         title: `Procedure Log — ${from} to ${to}`, subtitle: `${rows.length} procedures · ${inr(rows.reduce((s, r) => s + r.amount, 0))}`,
         columns: [col('visit_date', 'Date', { width: 12 }), col('pid', 'Patient ID', { width: 11 }), col('patient_name', 'Patient', { width: 22 }), col('procedure', 'Procedure', { width: 24 }),
@@ -72,7 +72,7 @@ function buildReport(type, q) {
       };
     }
     case 'followups-pending': {
-      const rows = listFollowups({ view: 'open', procedure: q.procedure, from: q.from, to: q.to, limit: 2000 });
+      const rows = await listFollowups({ view: 'open', procedure: q.procedure, from: q.from, to: q.to, limit: 2000 });
       return {
         title: 'Pending Follow-up List', subtitle: `${rows.length} open follow-ups · as of ${t}${q.from || q.to ? ` · visits scheduled ${q.from || '…'} to ${q.to || '…'}` : ''}`,
         columns: [col('bucket', 'Status', { width: 10 }), col('patient_name', 'Patient', { width: 22 }), col('age', 'Age', { width: 6 }), col('mobile', 'Mobile', { width: 14 }),
@@ -83,7 +83,7 @@ function buildReport(type, q) {
     }
     case 'patient-history': {
       const id = parseInt(q.patient_id, 10);
-      const h = getPatient(id);
+      const h = await getPatient(id);
       const p = h.patient;
       return {
         title: `Treatment History — ${p.name} (${p.pid})`,
@@ -105,7 +105,7 @@ const cell = (c, v) => (v == null ? '' : c.money ? inr(v) : String(v));
 
 async function toXlsx(rep) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = getSettings().clinic_name;
+  wb.creator = (await getSettings()).clinic_name;
   const ws = wb.addWorksheet('Report', { views: [{ state: 'frozen', ySplit: 3 }] });
   ws.addRow([rep.title]).font = { bold: true, size: 14 };
   ws.addRow([rep.subtitle]).font = { italic: true, color: { argb: 'FF555555' } };
@@ -136,12 +136,12 @@ function toCsv(rep) {
   return '﻿' + lines.join('\n');
 }
 
-function toPdf(rep) {
+async function toPdf(rep) {
+  const clinic = (await getSettings()).clinic_name;
   return new Promise((resolve, reject) => {
     const landscape = rep.columns.length > 7;
     const doc = new PDFDocument({ size: 'A4', layout: landscape ? 'landscape' : 'portrait', margin: 32 });
     const bufs = []; doc.on('data', b => bufs.push(b)); doc.on('end', () => resolve(Buffer.concat(bufs))); doc.on('error', reject);
-    const clinic = getSettings().clinic_name;
     const W = doc.page.width - 64;
     doc.font('Helvetica-Bold').fontSize(9).fillColor('#0f766e').text(clinic.toUpperCase());
     doc.font('Helvetica-Bold').fontSize(15).fillColor('#111').text(rep.title);

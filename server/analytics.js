@@ -1,45 +1,44 @@
 'use strict';
-const { db, today, monthRange, prevMonth, addDays } = require('./db');
+const { all: dbAll, get: dbGet, today, monthRange, prevMonth, addDays } = require('./db');
 const { FU } = require('./service');
 
 const GROUP_ORDER = ['CO2 Laser', 'ND:YAG Laser', 'PRP/GFC', 'MNRF', 'Chemical Peels', 'Other'];
-const PJ = `LEFT JOIN procedures pr ON pr.name = v.procedure COLLATE NOCASE`;
+const PJ = `LEFT JOIN procedures pr ON lower(pr.name) = lower(v.procedure)`;
 
-function monthStats(ym) {
+async function monthStats(ym) {
   const [s, e] = monthRange(ym);
-  const one = (sql, ...p) => db.prepare(sql).get(...p);
-  const all = (sql, ...p) => db.prepare(sql).all(...p);
+  const all = dbAll; const n1 = async (sql, ...p) => (await dbGet(sql, ...p)).n;
 
-  const visited = one(`SELECT COUNT(DISTINCT patient_id) n FROM visits WHERE visit_date >= ? AND visit_date < ?`, s, e).n;
-  const newP = one(`SELECT COUNT(DISTINCT patient_id) n FROM visits WHERE is_new = 1 AND visit_date >= ? AND visit_date < ?`, s, e).n;
-  const returning = one(`SELECT COUNT(DISTINCT patient_id) n FROM visits WHERE visit_date >= ? AND visit_date < ? AND is_new = 0
-      AND patient_id NOT IN (SELECT patient_id FROM visits WHERE is_new = 1 AND visit_date >= ? AND visit_date < ?)`, s, e, s, e).n;
-  const procPatients = one(`SELECT COUNT(DISTINCT patient_id) n FROM visits WHERE visit_type = 'procedure' AND visit_date >= ? AND visit_date < ?`, s, e).n;
-  const discontinued = one(`SELECT COUNT(*) n FROM treatments WHERE status = 'Discontinued' AND status_date >= ? AND status_date < ?`, s, e).n;
+  const visited = await n1(`SELECT COUNT(DISTINCT patient_id) AS n FROM visits WHERE visit_date >= ? AND visit_date < ?`, s, e);
+  const newP = await n1(`SELECT COUNT(DISTINCT patient_id) AS n FROM visits WHERE is_new = 1 AND visit_date >= ? AND visit_date < ?`, s, e);
+  const returning = await n1(`SELECT COUNT(DISTINCT patient_id) AS n FROM visits WHERE visit_date >= ? AND visit_date < ? AND is_new = 0
+      AND patient_id NOT IN (SELECT patient_id FROM visits WHERE is_new = 1 AND visit_date >= ? AND visit_date < ?)`, s, e, s, e);
+  const procPatients = await n1(`SELECT COUNT(DISTINCT patient_id) AS n FROM visits WHERE visit_type = 'procedure' AND visit_date >= ? AND visit_date < ?`, s, e);
+  const discontinued = await n1(`SELECT COUNT(*) AS n FROM treatments WHERE status = 'Discontinued' AND status_date >= ? AND status_date < ?`, s, e);
 
-  const byGroupRows = all(`SELECT COALESCE(pr.grp,'Other') grp, COUNT(*) n, COALESCE(SUM(v.amount),0) revenue FROM visits v ${PJ}
-      WHERE v.visit_type = 'procedure' AND v.visit_date >= ? AND v.visit_date < ? GROUP BY grp`, s, e);
+  const byGroupRows = await all(`SELECT COALESCE(pr.grp,'Other') AS grp, COUNT(*) n, COALESCE(SUM(v.amount),0) revenue FROM visits v ${PJ}
+      WHERE v.visit_type = 'procedure' AND v.visit_date >= ? AND v.visit_date < ? GROUP BY 1`, s, e);
   const groups = {};
   for (const g of GROUP_ORDER) groups[g] = { count: 0, revenue: 0 };
   for (const r of byGroupRows) groups[r.grp] = { count: r.n, revenue: r.revenue };
 
-  const byProcedure = all(`SELECT COALESCE(v.procedure,'Consultation / follow-up') name, COUNT(*) visits, COALESCE(SUM(v.amount),0) revenue
-      FROM visits v WHERE v.visit_date >= ? AND v.visit_date < ? GROUP BY name ORDER BY revenue DESC`, s, e);
-  const dailyRows = all(`SELECT visit_date d, COALESCE(SUM(amount),0) revenue, COUNT(DISTINCT patient_id) patients FROM visits
-      WHERE visit_date >= ? AND visit_date < ? GROUP BY d`, s, e);
+  const byProcedure = await all(`SELECT COALESCE(v.procedure,'Consultation / follow-up') AS name, COUNT(*) AS visits, COALESCE(SUM(v.amount),0) revenue
+      FROM visits v WHERE v.visit_date >= ? AND v.visit_date < ? GROUP BY 1 ORDER BY 3 DESC`, s, e);
+  const dailyRows = await all(`SELECT visit_date AS d, COALESCE(SUM(amount),0) revenue, COUNT(DISTINCT patient_id) patients FROM visits
+      WHERE visit_date >= ? AND visit_date < ? GROUP BY 1`, s, e);
   const dayMap = Object.fromEntries(dailyRows.map(r => [r.d, r]));
   const daily = [];
   for (let d = s; d < e; d = addDays(d, 1)) daily.push({ date: d, revenue: dayMap[d] ? dayMap[d].revenue : 0, patients: dayMap[d] ? dayMap[d].patients : 0 });
-  const total = one(`SELECT COALESCE(SUM(amount),0) n FROM visits WHERE visit_date >= ? AND visit_date < ?`, s, e).n;
-  const repeat = one(`SELECT COALESCE(SUM(amount),0) n FROM visits WHERE visit_type='procedure' AND session_no > 1 AND visit_date >= ? AND visit_date < ?`, s, e).n;
-  const byMode = all(`SELECT COALESCE(payment_mode,'—') mode, COALESCE(SUM(amount),0) revenue FROM visits WHERE visit_date >= ? AND visit_date < ? AND amount > 0 GROUP BY mode`, s, e);
+  const total = await n1(`SELECT COALESCE(SUM(amount),0) AS n FROM visits WHERE visit_date >= ? AND visit_date < ?`, s, e);
+  const repeat = await n1(`SELECT COALESCE(SUM(amount),0) AS n FROM visits WHERE visit_type='procedure' AND session_no > 1 AND visit_date >= ? AND visit_date < ?`, s, e);
+  const byMode = await all(`SELECT COALESCE(payment_mode,'—') AS mode, COALESCE(SUM(amount),0) revenue FROM visits WHERE visit_date >= ? AND visit_date < ? AND amount > 0 GROUP BY 1`, s, e);
 
-  const outstanding = all(`SELECT t.id, t.procedure, t.package_amount, p.id patient_id, p.pid, p.name,
+  const outstanding = (await all(`SELECT t.id, t.procedure, t.package_amount, p.id AS patient_id, p.pid, p.name,
       t.package_amount - COALESCE((SELECT SUM(amount) FROM visits WHERE treatment_id = t.id),0) AS balance
       FROM treatments t JOIN patients p ON p.id = t.patient_id
-      WHERE t.status = 'Ongoing' AND t.package_amount > 0 ORDER BY balance DESC`).filter(r => r.balance > 0);
+      WHERE t.status = 'Ongoing' AND t.package_amount > 0 ORDER BY balance DESC`)).filter(r => r.balance > 0);
 
-  const fu = all(`SELECT * FROM followups WHERE scheduled_date >= ? AND scheduled_date < ?`, s, e);
+  const fu = await all(`SELECT * FROM followups WHERE scheduled_date >= ? AND scheduled_date < ?`, s, e);
   const t = today();
   const due = fu.length;
   const completed = fu.filter(f => f.status === FU.DONE).length;
@@ -63,23 +62,23 @@ function monthStats(ym) {
   };
 }
 
-function compare(ym) {
-  const cur = monthStats(ym), prev = monthStats(prevMonth(ym));
+async function compare(ym) {
+  const cur = await monthStats(ym), prev = await monthStats(prevMonth(ym));
   return { current: cur, previous: prev };
 }
 
 // Procedure-wise revenue + repeat-session analysis over a date range
-function procedureAnalysis(from, to, procedure) {
+async function procedureAnalysis(from, to, procedure) {
   const where = [`v.visit_type = 'procedure'`, `v.procedure IS NOT NULL`], p = [];
   if (from) { where.push('v.visit_date >= ?'); p.push(from); }
   if (to) { where.push('v.visit_date <= ?'); p.push(to); }
   if (procedure) { where.push('v.procedure = ?'); p.push(procedure); }
-  const rows = db.prepare(`SELECT v.procedure name, COALESCE(pr.grp,'Other') grp, COUNT(*) sessions, COUNT(DISTINCT v.patient_id) patients,
-      COALESCE(SUM(v.amount),0) revenue, SUM(CASE WHEN v.session_no > 1 THEN 1 ELSE 0 END) repeat_sessions,
-      COALESCE(SUM(CASE WHEN v.session_no > 1 THEN v.amount ELSE 0 END),0) repeat_revenue
-      FROM visits v ${PJ} WHERE ${where.join(' AND ')} GROUP BY v.procedure ORDER BY revenue DESC`).all(...p);
-  const repeatPatients = db.prepare(`SELECT procedure name, COUNT(*) n FROM (
-      SELECT procedure, patient_id FROM visits v WHERE ${where.join(' AND ')} GROUP BY procedure, patient_id HAVING COUNT(*) > 1) GROUP BY procedure`).all(...p);
+  const rows = await dbAll(`SELECT v.procedure AS name, COALESCE(pr.grp,'Other') AS grp, COUNT(*) AS sessions, COUNT(DISTINCT v.patient_id) AS patients,
+      COALESCE(SUM(v.amount),0) AS revenue, SUM(CASE WHEN v.session_no > 1 THEN 1 ELSE 0 END) AS repeat_sessions,
+      COALESCE(SUM(CASE WHEN v.session_no > 1 THEN v.amount ELSE 0 END),0) AS repeat_revenue
+      FROM visits v ${PJ} WHERE ${where.join(' AND ')} GROUP BY v.procedure, pr.grp ORDER BY revenue DESC`, ...p);
+  const repeatPatients = await dbAll(`SELECT procedure AS name, COUNT(*) AS n FROM (
+      SELECT v.procedure, v.patient_id FROM visits v WHERE ${where.join(' AND ')} GROUP BY v.procedure, v.patient_id HAVING COUNT(*) > 1) x GROUP BY procedure`, ...p);
   const rp = Object.fromEntries(repeatPatients.map(r => [r.name, r.n]));
   const totalRev = rows.reduce((s, r) => s + r.revenue, 0);
   return rows.map(r => ({

@@ -11,9 +11,10 @@
   // ---------------- HOME ----------------
   App.route('home', async (el) => {
     const d = await App.get('/dashboard');
+    const bkWarn = d.backup && d.backup.stale ? h`<div class="alert-bar" style="background:var(--amber-l);border-color:#e7b04a">💾 <b>Backup due.</b> ${d.backup.last ? 'Last backup was ' + d.backup.days + ' days ago.' : 'No backup has been downloaded yet.'} <a class="btn sm" href="#/admin">Download backup</a></div>` : '';
     const s = d.summary; const dateLabel = `${App.dow(d.today)}, ${App.fmt(d.today)}`;
     const urgent = [...d.overdue, ...d.due_today];
-    App.html(el, h`<div class="page-head"><div><h1>Today — ${dateLabel}</h1><div class="sub">Hello ${App.state.user.name}. Here is what needs attention.</div></div>
+    App.html(el, h`${bkWarn}<div class="page-head"><div><h1>Today — ${dateLabel}</h1><div class="sub">Hello ${App.state.user.name}. Here is what needs attention.</div></div>
       <div class="row"><a class="btn primary" href="#/register">📝 Enter today's patients</a><a class="btn" href="#/new-patient">＋ Register patient</a></div></div>
       <div class="grid g6" style="margin-bottom:12px">
         ${tile('Patients today', s.total_patients, 'teal', '#/register')}

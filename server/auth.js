@@ -2,7 +2,7 @@
 // Secure login: scrypt password hashes, server-side sessions (HttpOnly/SameSite cookie),
 // role-based access control, brute-force throttling, audit logging.
 const crypto = require('crypto');
-const { db, audit } = require('./db');
+const { get, run, audit } = require('./db');
 
 const COOKIE = 'cf_session';
 const LOGIN_REQUIRED = process.env.REQUIRE_LOGIN === 'true'; // default: no login screen
@@ -37,11 +37,10 @@ function parseCookies(req) {
   return out;
 }
 
-function createSession(res, req, userId) {
+async function createSession(res, req, userId) {
   const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
-  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip) VALUES (?,?,?,?,?)')
-    .run(sha(token), userId, now, now + IDLE_MS, req.ip);
+  await run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip) VALUES (?,?,?,?,?)', sha(token), userId, now, now + IDLE_MS, req.ip);
   setCookie(res, req, token, IDLE_MS);
 }
 function setCookie(res, req, value, maxAgeMs) {
@@ -49,31 +48,34 @@ function setCookie(res, req, value, maxAgeMs) {
   res.setHeader('Set-Cookie',
     `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? '; Secure' : ''}`);
 }
-function destroySession(req, res) {
+async function destroySession(req, res) {
   const t = parseCookies(req)[COOKIE];
-  if (t) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(t));
+  if (t) await run('DELETE FROM sessions WHERE token_hash = ?', sha(t));
   setCookie(res, req, '', 0);
 }
 
 // Attach req.user when a valid session exists.
-function loadUser(req, res, next) {
-  const t = parseCookies(req)[COOKIE];
-  if (t) {
-    const row = db.prepare(`SELECT s.token_hash, s.created_at, s.expires_at, u.id, u.username, u.name, u.role, u.must_change_password, u.active
-      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(sha(t));
-    const now = Date.now();
-    if (row && row.active && row.expires_at > now && now - row.created_at < ABSOLUTE_MS) {
-      req.user = { id: row.id, username: row.username, name: row.name, role: row.role, must_change_password: !!row.must_change_password };
-      db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(now + IDLE_MS, row.token_hash);
-    } else if (row) {
-      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(row.token_hash);
+let openAdmin = null, openAdminAt = 0;
+async function loadUser(req, res, next) {
+  try {
+    const t = parseCookies(req)[COOKIE];
+    if (t) {
+      const row = await get(`SELECT s.token_hash, s.created_at, s.expires_at, u.id, u.username, u.name, u.role, u.must_change_password, u.active
+        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`, sha(t));
+      const now = Date.now();
+      if (row && row.active && row.expires_at > now && now - row.created_at < ABSOLUTE_MS) {
+        req.user = { id: row.id, username: row.username, name: row.name, role: row.role, must_change_password: !!row.must_change_password };
+        await run('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', now + IDLE_MS, row.token_hash);
+      } else if (row) await run('DELETE FROM sessions WHERE token_hash = ?', row.token_hash);
     }
-  }
-  if (!req.user && !LOGIN_REQUIRED) { // open mode: everyone acts as the clinic admin
-    const a = db.prepare("SELECT id, username, name, role FROM users WHERE role = 'admin' AND active = 1 ORDER BY id LIMIT 1").get();
-    if (a) req.user = { ...a, must_change_password: false };
-  }
-  next();
+    if (!req.user && !LOGIN_REQUIRED) { // open mode: everyone acts as the clinic admin
+      if (!openAdmin || Date.now() - openAdminAt > 60000) {
+        openAdmin = await get("SELECT id, username, name, role FROM users WHERE role = 'admin' AND active = 1 ORDER BY id LIMIT 1"); openAdminAt = Date.now();
+      }
+      if (openAdmin) req.user = { ...openAdmin, must_change_password: false };
+    }
+    next();
+  } catch (e) { next(e); }
 }
 function requireLogin(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Please sign in.' });
@@ -113,17 +115,17 @@ function noteFail(key) {
   else rec.n++;
 }
 
-function login(req, res) {
+async function login(req, res) {
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || typeof password !== 'string') return res.status(400).json({ error: 'Username and password required.' });
   const key = `${req.ip}|${username.toLowerCase()}`;
   if (throttled(key)) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
-  const u = db.prepare('SELECT * FROM users WHERE username = ? AND active = 1').get(username);
+  const u = await get('SELECT * FROM users WHERE lower(username) = lower(?) AND active = 1', username);
   // constant-ish work even for unknown user
   const ok = u ? verifyPassword(password, u.password_hash) : (verifyPassword(password, 'scrypt$00$00'), false);
   if (!ok) { noteFail(key); audit(null, 'login_failed', 'user', username, null, req.ip); return res.status(401).json({ error: 'Incorrect username or password.' }); }
   fails.delete(key);
-  createSession(res, req, u.id);
+  await createSession(res, req, u.id);
   audit(u, 'login', 'user', u.id, null, req.ip);
   res.json({ ok: true });
 }

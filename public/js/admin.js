@@ -4,9 +4,8 @@
   const { h, $, $$ } = App;
 
   App.route('admin', async (el) => {
-    const [users, backups, audit] = await Promise.all([App.get('/admin/users'), App.get('/admin/backups'), App.get('/admin/audit')]);
+    const [users, bk, audit] = await Promise.all([App.get('/admin/users'), App.get('/admin/backup-status'), App.get('/admin/audit')]);
     const s = App.state.cfg.settings; const me = App.state.user;
-    const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
     App.html(el, h`<div class="page-head"><div><h1>Admin</h1><div class="sub">Staff access, reminders, backups and privacy controls.</div></div>${App.state.cfg.login_required ? h`<button class="btn" id="mypw">🔑 Change my password</button>` : ''}</div>
       <div class="cols"><div class="stack">
       <div class="card"><h2>👤 Staff & roles <button class="btn sm primary" id="uadd">＋ Add user</button></h2>
@@ -26,11 +25,12 @@
         <p class="small muted" id="qrurl" style="word-break:break-all;margin:8px 0"></p></div>
         <div class="row"><button class="btn" id="qrcopy">Copy link</button><a class="btn wa" id="qrwa" target="_blank" rel="noopener">💬 Send on WhatsApp</a><button class="btn" id="qrprint">🖨 Print</button></div>
         <p class="small muted">Scan with the phone camera to open the app. On iPhone: Share → Add to Home Screen. The code shows the address you are using right now — open Admin from the live (deployed) address to get the right one.</p></div>
-      <div class="card"><h2>💾 Backups & export</h2><p class="small muted">A full database snapshot is created automatically every day (the last 30 are kept). Download a copy regularly and keep it somewhere safe (Google Drive / external disk).</p>
-        <div class="row" style="margin-bottom:10px"><button class="btn primary" id="bnow">Back up now</button><button class="btn" id="ex1">⬇ All records (Excel)</button><button class="btn" id="ex2">⬇ JSON</button></div>
-        <div class="tbl-wrap" style="max-height:260px;overflow:auto"><table><tbody>${backups.length ? backups.slice(0, 15).map(b => h`<tr><td class="small">${b.file}<div class="muted">${kb(b.size)}</div></td><td class="right"><button class="btn sm" data-b="${b.file}">⬇</button></td></tr>`) : h`<tr><td class="muted">No backups yet.</td></tr>`}</tbody></table></div></div>
+      <div class="card"><h2>💾 Backup & export</h2><p class="small muted">Your records live in a hosted Postgres database. As a second safety net, download a full copy regularly and keep it somewhere safe (Google Drive / external disk).</p>
+        <div class="${bk.stale ? 'warn' : 'pill ' + (bk.last ? 'green' : 'grey')}" style="margin-bottom:10px">${bk.last ? 'Last backup downloaded: ' + App.fmt(bk.last) + (bk.days ? ' (' + bk.days + ' days ago)' : ' (today)') : 'No backup downloaded yet'}${bk.stale ? ' — please download one now' : ''}</div>
+        <div class="row"><button class="btn primary" id="ex1">⬇ All records (Excel)</button><button class="btn" id="ex2">⬇ Full backup (JSON)</button></div>
+        <p class="small muted" style="margin-top:8px">Database: ${bk.database}</p></div>
       <div class="card"><h2>🔒 Privacy & data protection</h2><ul class="small" style="padding-left:18px;margin:0;line-height:1.7"><li>Patient consent is recorded at registration (DPDP Act, 2023).</li><li>Every sign-in, view, export and change is logged above.</li><li>Role-based access; sessions expire after 12 h of inactivity.</li><li>Data is stored server-side (not in the browser) and served over HTTPS.</li><li>Patients may request correction or erasure — use Patient → Edit / Delete (admin).</li></ul></div>
-      <div class="card"><h2 style="color:var(--red)">⚠ Danger zone</h2><p class="small muted">Remove ALL patients, visits and follow-ups — e.g. to clear the sample data before real use. A backup is taken first.</p><button class="btn danger" id="clr">Clear all patient data…</button></div>
+      <div class="card"><h2 style="color:var(--red)">⚠ Danger zone</h2><p class="small muted">Remove ALL patients, visits and follow-ups — e.g. to clear the sample data before real use. This cannot be undone — download a backup first.</p><button class="btn danger" id="clr">Clear all patient data…</button></div>
       </div></div>`);
 
     if ($('#mypw', el)) $('#mypw', el).onclick = () => App.changePasswordModal();
@@ -41,14 +41,12 @@
     $('#qrwa', el).href = 'https://wa.me/?text=' + encodeURIComponent('Clinic Patient Follow-up app: ' + url + '\n(iPhone: open in Safari → Share → Add to Home Screen)');
     $('#qrcopy', el).onclick = () => navigator.clipboard.writeText(url).then(() => App.toast('Link copied', 'ok')).catch(() => App.toast(url));
     $('#qrprint', el).onclick = () => window.print();
-    $('#bnow', el).onclick = async () => { try { await App.post('/admin/backups'); App.toast('Backup created', 'ok'); App.render(); } catch (e) { App.err(e); } };
-    $('#ex1', el).onclick = () => App.download('/admin/export/all?format=xlsx'); $('#ex2', el).onclick = () => App.download('/admin/export/all?format=json');
-    $$('[data-b]', el).forEach(b => b.onclick = () => App.download('/admin/backups/' + encodeURIComponent(b.dataset.b)));
+    $('#ex1', el).onclick = () => { App.download('/admin/export/all?format=xlsx'); setTimeout(App.render, 1500); }; $('#ex2', el).onclick = () => { App.download('/admin/export/all?format=json'); setTimeout(App.render, 1500); };
     $('#clr', el).onclick = () => {
-      const m = App.modal('Clear all patient data', h`<p>This deletes <b>every patient, visit, payment and follow-up</b>. Users and settings are kept. A backup is saved first.</p><label>Type DELETE to confirm</label><input id="cdel" autocomplete="off">`,
+      const m = App.modal('Clear all patient data', h`<p>This deletes <b>every patient, visit, payment and follow-up</b>. Users and settings are kept. This cannot be undone — download a backup first.</p><label>Type DELETE to confirm</label><input id="cdel" autocomplete="off">`,
         { footer: h`<button class="btn" data-x>Cancel</button><button class="btn danger" id="cgo">Delete everything</button>` });
       m.$('[data-x]').onclick = m.close;
-      m.$('#cgo').onclick = async () => { try { const r = await App.post('/admin/clear-clinical-data', { confirm: m.$('#cdel').value }); m.close(); App.toast('All patient data cleared. Backup: ' + r.backup, 'ok'); App.refreshAlerts(); App.render(); } catch (e) { App.err(e); } };
+      m.$('#cgo').onclick = async () => { try { const r = await App.post('/admin/clear-clinical-data', { confirm: m.$('#cdel').value }); m.close(); App.toast('All patient data cleared', 'ok'); App.refreshAlerts(); App.render(); } catch (e) { App.err(e); } };
     };
 
     const userForm = (u) => {

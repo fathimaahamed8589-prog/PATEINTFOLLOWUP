@@ -1,15 +1,13 @@
 'use strict';
 const path = require('path');
-const fs = require('fs');
 const express = require('express');
 const ExcelJS = require('exceljs');
 const D = require('./db');
-const { db, audit, today } = D;
+const { all, get, run, insert, audit, today } = D;
 const A = require('./auth');
 const S = require('./service');
 const AN = require('./analytics');
 const R = require('./reports');
-const { seedIfEmpty } = require('./seed');
 
 const app = express();
 app.disable('x-powered-by');
@@ -30,120 +28,129 @@ app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: 0, etag: true }));
 
 app.use('/api', A.loadUser, A.csrfGuard);
-const wrap = fn => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
+const wrap = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
 const log = (req, action, entity, id, detail) => audit(req.user, action, entity, id, detail, req.ip);
+const EXPORT_KEY = 'last_export';
 
 // ---------- auth ----------
 const api = express.Router();
-api.post('/auth/login', A.login);
-api.post('/auth/logout', (req, res) => { if (req.user) log(req, 'logout'); A.destroySession(req, res); res.json({ ok: true }); });
+api.post('/auth/login', wrap(A.login));
+api.post('/auth/logout', wrap(async (req, res) => { if (req.user) log(req, 'logout'); await A.destroySession(req, res); res.json({ ok: true }); }));
 api.get('/auth/me', (req, res) => res.json({ user: req.user || null }));
-api.post('/auth/change-password', wrap((req, res) => {
+api.post('/auth/change-password', wrap(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Please sign in.' });
   const { current, next } = req.body || {};
-  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  const u = await get('SELECT * FROM users WHERE id = ?', req.user.id);
   if (!A.verifyPassword(String(current || ''), u.password_hash)) return res.status(400).json({ error: 'Current password is incorrect.' });
   const prob = A.passwordProblem(next); if (prob) return res.status(400).json({ error: prob });
   if (next === current) return res.status(400).json({ error: 'Choose a new password different from the current one.' });
-  db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(A.hashPassword(next), u.id);
-  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(u.id, '');
-  A.createSession(res, req, u.id);
+  await run('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', A.hashPassword(next), u.id);
+  await run('DELETE FROM sessions WHERE user_id = ?', u.id);
+  await A.createSession(res, req, u.id);
   log(req, 'password_changed', 'user', u.id);
   res.json({ ok: true });
 }));
 
-// everything below needs login
 api.use(A.requireLogin);
 
-api.get('/config', (req, res) => res.json({
-  today: today(), user: req.user, settings: (({ clinic_name, wa_template, wa_template_overdue, reminder_days, clinic_phone }) => ({ clinic_name, wa_template, wa_template_overdue, reminder_days, clinic_phone }))(D.getSettings()),
-  procedures: db.prepare('SELECT name, grp FROM procedures WHERE active = 1 ORDER BY id').all(),
-  fu_statuses: S.FU_STATUSES, fu_open: S.FU_OPEN, reasons: S.REASONS,
-  perms: A.PERMS[req.user.role], login_required: A.LOGIN_REQUIRED,
+api.get('/config', wrap(async (req, res) => {
+  const s = await D.getSettings();
+  res.json({
+    today: today(), user: req.user, login_required: A.LOGIN_REQUIRED, perms: A.PERMS[req.user.role],
+    settings: { clinic_name: s.clinic_name, wa_template: s.wa_template, wa_template_overdue: s.wa_template_overdue, reminder_days: s.reminder_days, clinic_phone: s.clinic_phone },
+    procedures: await all('SELECT name, grp FROM procedures WHERE active = 1 ORDER BY id'),
+    fu_statuses: S.FU_STATUSES, fu_open: S.FU_OPEN, reasons: S.REASONS,
+  });
 }));
 
 // ---------- dashboard / notifications / calendar ----------
-api.get('/dashboard', A.need('dashboard'), wrap((req, res) => res.json(S.dashboard())));
-api.get('/notifications', A.need('followups'), wrap((req, res) => res.json(S.notifications())));
-api.get('/calendar', A.need('followups'), wrap((req, res) => {
-  const t = today(); const ws = D.weekStart(t);
+async function backupStatus() {
+  const s = await D.getSettings(); const last = s[EXPORT_KEY] || null;
+  const days = last ? Math.round((Date.parse(today()) - Date.parse(last)) / 86400000) : null;
+  const patients = (await get('SELECT COUNT(*) AS n FROM patients')).n;
+  return { last, days, patients, stale: patients > 0 && (days === null || days > 7) };
+}
+api.get('/dashboard', A.need('dashboard'), wrap(async (req, res) => res.json({ ...(await S.dashboard()), backup: await backupStatus() })));
+api.get('/notifications', A.need('followups'), wrap(async (req, res) => res.json(await S.notifications())));
+api.get('/calendar', A.need('followups'), wrap(async (req, res) => {
+  const ws = D.weekStart(today());
   const from = D.isDate(req.query.from) ? req.query.from : D.addDays(ws, -7);
   const to = D.isDate(req.query.to) ? req.query.to : D.addDays(ws, 41);
-  res.json(S.calendar(from, to));
+  res.json(await S.calendar(from, to));
 }));
 
 // ---------- patients ----------
-api.get('/patients', A.need('patients'), wrap((req, res) => res.json(S.listPatients(req.query.q, req.query.limit))));
-api.get('/search', A.need('search'), wrap((req, res) => res.json(S.universalSearch(req.query.q))));
-api.post('/patients', A.need('patients'), wrap((req, res) => {
-  const p = S.registerPatient(req.body || {}, req.user);
+api.get('/patients', A.need('patients'), wrap(async (req, res) => res.json(await S.listPatients(req.query.q, req.query.limit))));
+api.get('/search', A.need('search'), wrap(async (req, res) => res.json(await S.universalSearch(req.query.q))));
+api.post('/patients', A.need('patients'), wrap(async (req, res) => {
+  const p = await S.registerPatient(req.body || {}, req.user);
   log(req, 'patient_registered', 'patient', p.id, p.pid); res.json(p);
 }));
-api.get('/patients/:id', A.need('patients'), wrap((req, res) => {
-  const d = S.getPatient(+req.params.id); log(req, 'patient_viewed', 'patient', req.params.id); res.json(d);
+api.get('/patients/:id', A.need('patients'), wrap(async (req, res) => {
+  const d = await S.getPatient(+req.params.id); log(req, 'patient_viewed', 'patient', req.params.id); res.json(d);
 }));
-api.put('/patients/:id', A.need('patients'), wrap((req, res) => { S.updatePatient(+req.params.id, req.body || {}); log(req, 'patient_updated', 'patient', req.params.id); res.json({ ok: true }); }));
-api.delete('/patients/:id', A.need('admin'), wrap((req, res) => {
-  const p = db.prepare('SELECT pid FROM patients WHERE id = ?').get(+req.params.id);
+api.put('/patients/:id', A.need('patients'), wrap(async (req, res) => { await S.updatePatient(+req.params.id, req.body || {}); log(req, 'patient_updated', 'patient', req.params.id); res.json({ ok: true }); }));
+api.delete('/patients/:id', A.need('admin'), wrap(async (req, res) => {
+  const p = await get('SELECT pid FROM patients WHERE id = ?', +req.params.id);
   if (!p) return res.status(404).json({ error: 'Patient not found.' });
-  db.prepare('DELETE FROM patients WHERE id = ?').run(+req.params.id);
+  await run('DELETE FROM patients WHERE id = ?', +req.params.id);
   log(req, 'patient_deleted', 'patient', req.params.id, p.pid); res.json({ ok: true });
 }));
-api.patch('/treatments/:id', A.need('patients'), wrap((req, res) => {
-  const t = S.updateTreatment(+req.params.id, req.body || {}); log(req, 'treatment_updated', 'treatment', req.params.id, t.status); res.json(t);
+api.patch('/treatments/:id', A.need('patients'), wrap(async (req, res) => {
+  const t = await S.updateTreatment(+req.params.id, req.body || {}); log(req, 'treatment_updated', 'treatment', req.params.id, t.status); res.json(t);
 }));
-api.get('/patients/:id/treatments', A.need('patients'), wrap((req, res) =>
-  res.json(db.prepare('SELECT * FROM treatments WHERE patient_id = ? ORDER BY start_date DESC, id DESC').all(+req.params.id).map(S.decorateTreatment))));
+api.get('/patients/:id/treatments', A.need('patients'), wrap(async (req, res) =>
+  res.json(await Promise.all((await all('SELECT * FROM treatments WHERE patient_id = ? ORDER BY start_date DESC, id DESC', +req.params.id)).map(S.decorateTreatment)))));
 
 // ---------- daily register ----------
-api.get('/register', A.need('visits'), wrap((req, res) => res.json(S.dailyRegister(D.isDate(req.query.date) ? req.query.date : today()))));
-api.post('/visits', A.need('visits'), wrap((req, res) => {
-  const r = S.recordDailyVisit(req.body || {}, req.user); log(req, 'visit_recorded', 'visit', r.visit_id); res.json(r);
+api.get('/register', A.need('visits'), wrap(async (req, res) => res.json(await S.dailyRegister(D.isDate(req.query.date) ? req.query.date : today()))));
+api.post('/visits', A.need('visits'), wrap(async (req, res) => {
+  const r = await S.recordDailyVisit(req.body || {}, req.user); log(req, 'visit_recorded', 'visit', r.visit_id); res.json(r);
 }));
-api.delete('/visits/:id', A.need('delete'), wrap((req, res) => { S.deleteVisit(+req.params.id); log(req, 'visit_deleted', 'visit', req.params.id); res.json({ ok: true }); }));
+api.delete('/visits/:id', A.need('delete'), wrap(async (req, res) => { await S.deleteVisit(+req.params.id); log(req, 'visit_deleted', 'visit', req.params.id); res.json({ ok: true }); }));
 
 // ---------- procedures ----------
-api.get('/procedures', A.need('visits'), wrap((req, res) => res.json(db.prepare('SELECT * FROM procedures WHERE active = 1 ORDER BY id').all())));
-api.post('/procedures', A.need('visits'), wrap((req, res) => {
+api.get('/procedures', A.need('visits'), wrap(async (req, res) => res.json(await all('SELECT * FROM procedures WHERE active = 1 ORDER BY id'))));
+api.post('/procedures', A.need('visits'), wrap(async (req, res) => {
   const name = String((req.body || {}).name || '').trim().slice(0, 80);
   if (!name) return res.status(400).json({ error: 'Procedure name required.' });
-  S.ensureProcedure(name, 'Other'); res.json({ ok: true });
+  await S.ensureProcedure(name, 'Other'); res.json({ ok: true });
 }));
-api.get('/procedure-tracking', A.need('patients'), wrap((req, res) => {
+api.get('/procedure-tracking', A.need('patients'), wrap(async (req, res) => {
   const w = [], p = [];
   if (req.query.status) { w.push('t.status = ?'); p.push(req.query.status); }
   if (req.query.procedure) { w.push('t.procedure = ?'); p.push(req.query.procedure); }
   if (req.query.q) { w.push('(pt.name LIKE ? OR pt.mobile LIKE ? OR pt.pid LIKE ?)'); const l = `%${req.query.q}%`; p.push(l, l, l); }
   if (D.isDate(req.query.from)) { w.push('t.start_date >= ?'); p.push(req.query.from); }
   if (D.isDate(req.query.to)) { w.push('t.start_date <= ?'); p.push(req.query.to); }
-  const rows = db.prepare(`SELECT t.*, pt.pid, pt.name AS patient_name, pt.mobile,
+  const rows = await all(`SELECT t.*, pt.pid, pt.name AS patient_name, pt.mobile,
       (SELECT MAX(visit_date) FROM visits WHERE treatment_id = t.id AND visit_type='procedure') AS last_procedure_date,
       (SELECT COALESCE(SUM(amount),0) FROM visits WHERE treatment_id = t.id) AS paid,
       (SELECT MIN(scheduled_date) FROM followups WHERE treatment_id = t.id AND status IN (${S.OPEN_IN})) AS next_session
       FROM treatments t JOIN patients pt ON pt.id = t.patient_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''}
-      ORDER BY (t.status = 'Ongoing') DESC, last_procedure_date DESC LIMIT 500`).all(...S.FU_OPEN, ...p);
+      ORDER BY (t.status = 'Ongoing') DESC, last_procedure_date DESC NULLS LAST LIMIT 500`, ...S.FU_OPEN, ...p);
   res.json(rows.map(r => ({ ...r, balance: r.package_amount > 0 ? Math.max(0, r.package_amount - r.paid) : 0 })));
 }));
 
 // ---------- follow-ups ----------
-api.get('/followups', A.need('followups'), wrap((req, res) => res.json(S.listFollowups(req.query))));
-api.get('/followups/:id', A.need('followups'), wrap((req, res) => res.json(S.getFollowup(+req.params.id))));
-api.patch('/followups/:id', A.need('followups'), wrap((req, res) => {
-  const f = S.updateFollowup(+req.params.id, req.body || {}, req.user); log(req, 'followup_updated', 'followup', req.params.id, f.status); res.json(f);
+api.get('/followups', A.need('followups'), wrap(async (req, res) => res.json(await S.listFollowups(req.query))));
+api.get('/followups/:id', A.need('followups'), wrap(async (req, res) => res.json(await S.getFollowup(+req.params.id))));
+api.patch('/followups/:id', A.need('followups'), wrap(async (req, res) => {
+  const f = await S.updateFollowup(+req.params.id, req.body || {}, req.user); log(req, 'followup_updated', 'followup', req.params.id, f.status); res.json(f);
 }));
-api.post('/followups/:id/whatsapp', A.need('followups'), wrap((req, res) => { S.logWhatsApp(+req.params.id, req.user); res.json({ ok: true }); }));
+api.post('/followups/:id/whatsapp', A.need('followups'), wrap(async (req, res) => { await S.logWhatsApp(+req.params.id, req.user); res.json({ ok: true }); }));
 
 // ---------- analytics ----------
-api.get('/analytics/month', A.need('analytics'), wrap((req, res) => {
+api.get('/analytics/month', A.need('analytics'), wrap(async (req, res) => {
   const ym = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : today().slice(0, 7);
-  res.json(AN.compare(ym));
+  res.json(await AN.compare(ym));
 }));
-api.get('/analytics/procedures', A.need('analytics'), wrap((req, res) =>
-  res.json(AN.procedureAnalysis(D.isDate(req.query.from) ? req.query.from : null, D.isDate(req.query.to) ? req.query.to : null, req.query.procedure || null))));
+api.get('/analytics/procedures', A.need('analytics'), wrap(async (req, res) =>
+  res.json(await AN.procedureAnalysis(D.isDate(req.query.from) ? req.query.from : null, D.isDate(req.query.to) ? req.query.to : null, req.query.procedure || null))));
 
 // ---------- reports & exports ----------
 api.get('/reports/:type', A.need('reports'), wrap(async (req, res) => {
-  const rep = R.buildReport(req.params.type, req.query);
+  const rep = await R.buildReport(req.params.type, req.query);
   if (!rep) return res.status(404).json({ error: 'Unknown report.' });
   const fmt = req.query.format || 'json';
   if (fmt === 'json') return res.json(rep);
@@ -164,81 +171,71 @@ api.get('/reports/:type', A.need('reports'), wrap(async (req, res) => {
   res.status(400).json({ error: 'Unknown format.' });
 }));
 
-// ---------- admin: users, settings, backups, audit ----------
-api.get('/admin/users', A.need('admin'), wrap((req, res) => res.json(db.prepare('SELECT id, username, name, role, active, created_at FROM users ORDER BY id').all())));
-api.post('/admin/users', A.need('admin'), wrap((req, res) => {
+// ---------- admin: users, settings, backup/export, audit ----------
+api.get('/admin/users', A.need('admin'), wrap(async (req, res) => res.json(await all('SELECT id, username, name, role, active, created_at FROM users ORDER BY id'))));
+api.post('/admin/users', A.need('admin'), wrap(async (req, res) => {
   const { username, name, role, password } = req.body || {};
   if (!/^[a-zA-Z0-9._-]{3,30}$/.test(username || '')) return res.status(400).json({ error: 'Username: 3-30 letters/numbers.' });
   if (!name || !['admin', 'doctor', 'staff'].includes(role)) return res.status(400).json({ error: 'Name and a valid role are required.' });
   const prob = A.passwordProblem(password); if (prob) return res.status(400).json({ error: prob });
-  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) return res.status(409).json({ error: 'Username already exists.' });
-  const r = db.prepare('INSERT INTO users (username, name, role, password_hash, must_change_password) VALUES (?,?,?,?,1)').run(username, String(name).slice(0, 80), role, A.hashPassword(password));
-  log(req, 'user_created', 'user', r.lastInsertRowid, `${username}/${role}`); res.json({ ok: true });
+  if (await get('SELECT 1 FROM users WHERE lower(username) = lower(?)', username)) return res.status(409).json({ error: 'Username already exists.' });
+  const id = await insert('INSERT INTO users (username, name, role, password_hash, must_change_password) VALUES (?,?,?,?,1)', username, String(name).slice(0, 80), role, A.hashPassword(password));
+  log(req, 'user_created', 'user', id, `${username}/${role}`); res.json({ ok: true });
 }));
-api.patch('/admin/users/:id', A.need('admin'), wrap((req, res) => {
-  const id = +req.params.id; const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+api.patch('/admin/users/:id', A.need('admin'), wrap(async (req, res) => {
+  const id = +req.params.id; const u = await get('SELECT * FROM users WHERE id = ?', id);
   if (!u) return res.status(404).json({ error: 'User not found.' });
   const b = req.body || {};
   const role = b.role || u.role; const active = b.active === undefined ? u.active : (b.active ? 1 : 0);
   if (!['admin', 'doctor', 'staff'].includes(role)) return res.status(400).json({ error: 'Invalid role.' });
-  const admins = db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin' AND active = 1 AND id != ?").get(id).n;
+  const admins = (await get("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1 AND id != ?", id)).n;
   if (admins === 0 && (role !== 'admin' || !active)) return res.status(400).json({ error: 'At least one active admin is required.' });
   if (b.password) { const prob = A.passwordProblem(b.password); if (prob) return res.status(400).json({ error: prob });
-    db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?').run(A.hashPassword(b.password), id); }
-  db.prepare('UPDATE users SET role = ?, active = ?, name = ? WHERE id = ?').run(role, active, b.name ? String(b.name).slice(0, 80) : u.name, id);
-  if (!active || b.password) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    await run('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?', A.hashPassword(b.password), id); }
+  await run('UPDATE users SET role = ?, active = ?, name = ? WHERE id = ?', role, active, b.name ? String(b.name).slice(0, 80) : u.name, id);
+  if (!active || b.password) await run('DELETE FROM sessions WHERE user_id = ?', id);
   log(req, 'user_updated', 'user', id, JSON.stringify({ role, active, pw: !!b.password })); res.json({ ok: true });
 }));
-api.put('/admin/settings', A.need('admin'), wrap((req, res) => {
+api.put('/admin/settings', A.need('admin'), wrap(async (req, res) => {
   const allowed = ['clinic_name', 'clinic_phone', 'reminder_days', 'wa_template', 'wa_template_overdue'];
   const b = req.body || {};
   for (const k of allowed) if (typeof b[k] === 'string') {
     if (k === 'reminder_days' && !(/^\d+$/.test(b[k]) && +b[k] <= 60)) return res.status(400).json({ error: 'Reminder days must be 0-60.' });
-    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, b[k].slice(0, 1000));
+    await D.setSetting(k, b[k].slice(0, 1000));
   }
   log(req, 'settings_updated', 'settings'); res.json({ ok: true });
 }));
-api.get('/admin/backups', A.need('admin'), wrap((req, res) => res.json(D.listBackups())));
-api.post('/admin/backups', A.need('admin'), wrap((req, res) => { const f = D.backupNow('manual'); log(req, 'backup_created', 'backup', path.basename(f)); res.json({ ok: true, file: path.basename(f) }); }));
-api.get('/admin/backups/:file', A.need('admin'), wrap((req, res) => {
-  const f = path.basename(req.params.file);
-  const full = path.join(D.BACKUP_DIR, f);
-  if (!/^clinic-[\w-]+\.db$/.test(f) || !fs.existsSync(full)) return res.status(404).json({ error: 'Backup not found.' });
-  log(req, 'backup_downloaded', 'backup', f); res.download(full);
-}));
+api.get('/admin/backup-status', A.need('admin'), wrap(async (req, res) => res.json({ ...(await backupStatus()), database: D.kind() })));
 api.get('/admin/export/all', A.need('admin'), wrap(async (req, res) => {
   const tables = ['patients', 'treatments', 'visits', 'followups', 'followup_log'];
   log(req, 'full_export', 'export', null, req.query.format || 'xlsx');
+  await D.setSetting(EXPORT_KEY, today());
   if (req.query.format === 'json') {
-    const out = { exported_at: new Date().toISOString(), clinic: D.getSettings().clinic_name };
-    for (const t of tables) out[t] = db.prepare(`SELECT * FROM ${t}`).all();
-    res.setHeader('Content-Disposition', `attachment; filename="clinic-full-export-${today()}.json"`);
+    const out = { exported_at: new Date().toISOString(), clinic: (await D.getSettings()).clinic_name };
+    for (const t of tables) out[t] = await all(`SELECT * FROM ${t} ORDER BY id`);
+    res.setHeader('Content-Disposition', `attachment; filename="clinic-full-backup-${today()}.json"`);
     return res.json(out);
   }
   const wb = new ExcelJS.Workbook();
   for (const t of tables) {
-    const rows = db.prepare(`SELECT * FROM ${t}`).all(); const ws = wb.addWorksheet(t);
+    const rows = await all(`SELECT * FROM ${t} ORDER BY id`); const ws = wb.addWorksheet(t);
     const cols = rows.length ? Object.keys(rows[0]) : ['(empty)'];
     ws.columns = cols.map(c => ({ header: c, key: c, width: 16 })); ws.getRow(1).font = { bold: true };
     rows.forEach(r => ws.addRow(r));
   }
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', `attachment; filename="clinic-full-export-${today()}.xlsx"`);
+  res.setHeader('Content-Disposition', `attachment; filename="clinic-full-backup-${today()}.xlsx"`);
   res.end(Buffer.from(await wb.xlsx.writeBuffer()));
 }));
-api.post('/admin/clear-clinical-data', A.need('admin'), wrap((req, res) => {
+api.post('/admin/clear-clinical-data', A.need('admin'), wrap(async (req, res) => {
   if ((req.body || {}).confirm !== 'DELETE') return res.status(400).json({ error: 'Type DELETE to confirm.' });
-  const f = D.backupNow('before-clear');
-  D.tx(() => { for (const t of ['followup_log', 'followups', 'visits', 'treatments', 'patients']) db.prepare(`DELETE FROM ${t}`).run();
-    db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('patients','visits','treatments','followups','followup_log')").run(); });
-  log(req, 'clinical_data_cleared', 'system', null, `backup ${path.basename(f)}`); res.json({ ok: true, backup: path.basename(f) });
+  await D.tx(async () => { await run('TRUNCATE followup_log, followups, visits, treatments, patients RESTART IDENTITY CASCADE'); });
+  log(req, 'clinical_data_cleared', 'system'); res.json({ ok: true });
 }));
-api.get('/admin/audit', A.need('admin'), wrap((req, res) => res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 200').all())));
+api.get('/admin/audit', A.need('admin'), wrap(async (req, res) => res.json(await all('SELECT * FROM audit_log ORDER BY id DESC LIMIT 200'))));
 
 app.use('/api', api);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
-
-// SPA fallback
 app.use((req, res, next) => (req.method === 'GET' ? res.sendFile(path.join(__dirname, '..', 'public', 'index.html')) : next()));
 
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
@@ -248,18 +245,18 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   res.status(500).json({ error: 'Something went wrong. Please try again.' });
 });
 
-function ensureAdmin() {
-  if (db.prepare('SELECT COUNT(*) n FROM users').get().n) return;
+async function ensureAdmin() {
+  if ((await get('SELECT COUNT(*) AS n FROM users')).n) return;
   const pw = process.env.ADMIN_PASSWORD || 'ChangeMe@123';
-  db.prepare("INSERT INTO users (username, name, role, password_hash, must_change_password) VALUES ('admin','Clinic Admin','admin',?,1)").run(A.hashPassword(pw));
-  console.log(`\n  First-run admin account created:  username "admin" / password ${process.env.ADMIN_PASSWORD ? '(from ADMIN_PASSWORD)' : '"ChangeMe@123"'}  — you must change it at first login.\n`);
+  await run("INSERT INTO users (username, name, role, password_hash, must_change_password) VALUES ('admin','Clinic Admin','admin',?,1)", A.hashPassword(pw));
 }
 
-function start(port = process.env.PORT || 3000) {
-  ensureAdmin();
-  seedIfEmpty();
-  D.startBackupScheduler();
-  return app.listen(port, () => console.log(`Clinic follow-up app running on http://localhost:${port}  (clinic date: ${today()})`));
+async function start(port = process.env.PORT || 3000) {
+  const kind = await D.init();
+  await ensureAdmin();
+  return new Promise(resolve => {
+    const srv = app.listen(port, () => { console.log(`Clinic follow-up app on http://localhost:${srv.address().port} · database: ${kind} · clinic date ${today()}`); resolve(srv); });
+  });
 }
-if (require.main === module) start();
+if (require.main === module) start().catch(e => { console.error('Startup failed:', e.message); process.exit(1); });
 module.exports = { app, start };

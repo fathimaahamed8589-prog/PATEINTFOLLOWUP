@@ -2,12 +2,12 @@
 // End-to-end API test on a throwaway database: auth, roles, follow-up automation, analytics, exports.
 const os = require('os'), path = require('path'), fs = require('fs'), assert = require('assert');
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'clinic-test-'));
-process.env.REQUIRE_LOGIN = 'true'; process.env.SEED_DEMO = 'false'; process.env.ADMIN_PASSWORD = 'Test#Pass123';
+process.env.PGLITE_MEMORY = '1'; process.env.REQUIRE_LOGIN = 'true'; process.env.ADMIN_PASSWORD = 'Test#Pass123';
 const { start } = require('../server/index');
 const D = require('../server/db');
 
 (async () => {
-  const srv = start(0); const base = `http://localhost:${srv.address().port}/api`;
+  const srv = await start(0); const base = `http://localhost:${srv.address().port}/api`;
   let cookie = '';
   const call = async (method, url, body, raw) => {
     const r = await fetch(base + url, { method, headers: { 'X-Requested-With': 'clinic', 'Content-Type': 'application/json', cookie }, body: body ? JSON.stringify(body) : undefined });
@@ -35,7 +35,7 @@ const D = require('../server/db');
   assert.strictEqual(r.data[0].scheduled_date, next); assert.strictEqual(r.data[0].reminder_date, D.addDays(next, -7));
 
   // reminder buckets: backdate -> overdue ; notification list
-  D.db.prepare('UPDATE followups SET scheduled_date = ?, reminder_date = ?').run(D.addDays(t, -3), D.addDays(t, -10));
+  await D.run('UPDATE followups SET scheduled_date = ?, reminder_date = ?', D.addDays(t, -3), D.addDays(t, -10));
   r = await call('GET', '/notifications'); assert.strictEqual(r.data.overdue.length, 1);
 
   // contact outcome with reason + expected return, history kept
@@ -70,6 +70,11 @@ const D = require('../server/db');
   ok(await call('POST', '/auth/change-password', { current: 'Desk#Pass789', next: 'Desk#Pass7890' }));
   ok(await call('GET', '/followups')); ok(await call('GET', '/analytics/month'), 403); ok(await call('GET', '/admin/users'), 403); ok(await call('GET', '/reports/revenue'), 403);
 
-  assert.ok(D.listBackups().length >= 1 || D.backupNow('test'));
+  // empty-state + clear data
+  cookie = ''; ok(await call('POST', '/auth/login', { username: 'admin', password: 'Better#Pass456' }));
+  assert.strictEqual((await call('GET', '/admin/backup-status')).data.last, t); // export marks a fresh backup
+  ok(await call('POST', '/admin/clear-clinical-data', { confirm: 'DELETE' }));
+  assert.strictEqual((await call('GET', '/patients')).data.length, 0);
+  r = await call('POST', '/patients', { name: 'After Clear', mobile: '9000000001' }); ok(r); assert.strictEqual(r.data.pid, 'P00001'); // numbering restarts
   console.log('All smoke tests passed ✔'); srv.close(); process.exit(0);
 })().catch(e => { console.error('FAILED:', e); process.exit(1); });
