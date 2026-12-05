@@ -27,6 +27,12 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: 0, etag: true }));
 
+// Diagnostics (no login, no secrets): /api/health shows the server runs; /api/health/db tests the database connection.
+app.get('/api/health', (req, res) => res.json({ ok: true, node: process.version, has_database_url: !!process.env.DATABASE_URL, production: process.env.NODE_ENV === 'production', vercel: !!process.env.VERCEL }));
+app.get('/api/health/db', async (req, res) => {
+  try { const kind = await ensureReady(); const n = (await get('SELECT COUNT(*) AS n FROM patients')).n; res.json({ ok: true, database: kind, patients: n }); }
+  catch (e) { res.status(500).json({ ok: false, error: String(e.message).replace(/postgres(ql)?:\/\/\S+/gi, '[hidden]') }); }
+});
 let readyPromise = null;
 const ensureReady = () => (readyPromise = readyPromise || prepare().catch(e => { readyPromise = null; throw e; }));
 app.use((req, res, next) => ensureReady().then(() => next(), e => {
