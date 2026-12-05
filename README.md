@@ -21,7 +21,7 @@ Also `users`, `sessions`, `procedures` (dropdown list, custom entries allowed), 
 Balance = package amount - sum of payments on that course.
 
 **Backups:** Neon keeps a short point-in-time history on the free plan. Download a full copy regularly (Admin -> Backup & export); the dashboard
-warns when the last download is over 7 days old. A paid Neon plan gives longer history.
+warns when the last download is over 10 days old. A paid Neon plan gives longer history.
 
 ## 3. How reminders work
 1. Saving a visit/registration with a **next visit date** creates a follow-up: `reminder_date = next visit − 7 days` (configurable in Admin).

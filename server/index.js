@@ -68,7 +68,7 @@ async function backupStatus() {
   const s = await D.getSettings(); const last = s[EXPORT_KEY] || null;
   const days = last ? Math.round((Date.parse(today()) - Date.parse(last)) / 86400000) : null;
   const patients = (await get('SELECT COUNT(*) AS n FROM patients')).n;
-  return { last, days, patients, stale: patients > 0 && (days === null || days > 7) };
+  return { last, days, patients, stale: patients > 0 && (days === null || days > 10) };
 }
 api.get('/dashboard', A.need('dashboard'), wrap(async (req, res) => res.json({ ...(await S.dashboard()), backup: await backupStatus() })));
 api.get('/notifications', A.need('followups'), wrap(async (req, res) => res.json(await S.notifications())));
