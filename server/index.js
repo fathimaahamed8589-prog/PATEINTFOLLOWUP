@@ -239,11 +239,6 @@ api.get('/admin/export/all', A.need('admin'), wrap(async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="clinic-full-backup-${today()}.xlsx"`);
   res.end(Buffer.from(await wb.xlsx.writeBuffer()));
 }));
-api.post('/admin/clear-clinical-data', A.need('admin'), wrap(async (req, res) => {
-  if ((req.body || {}).confirm !== 'DELETE') return res.status(400).json({ error: 'Type DELETE to confirm.' });
-  await D.tx(async () => { await run('TRUNCATE followup_log, followups, visits, treatments, patients RESTART IDENTITY CASCADE'); });
-  log(req, 'clinical_data_cleared', 'system'); res.json({ ok: true });
-}));
 api.get('/admin/audit', A.need('admin'), wrap(async (req, res) => res.json(await all('SELECT * FROM audit_log ORDER BY id DESC LIMIT 200'))));
 
 app.use('/api', api);

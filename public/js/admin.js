@@ -30,7 +30,6 @@
         <div class="row"><button class="btn primary" id="ex1">⬇ All records (Excel)</button><button class="btn" id="ex2">⬇ Full backup (JSON)</button></div>
         <p class="small muted" style="margin-top:8px">Database: ${bk.database}</p></div>
       <div class="card"><h2>🔒 Privacy & data protection</h2><ul class="small" style="padding-left:18px;margin:0;line-height:1.7"><li>Patient consent is recorded at registration (DPDP Act, 2023).</li><li>Every sign-in, view, export and change is logged above.</li><li>Role-based access; sessions expire after 12 h of inactivity.</li><li>Data is stored server-side (not in the browser) and served over HTTPS.</li><li>Patients may request correction or erasure — use Patient → Edit / Delete (admin).</li></ul></div>
-      <div class="card"><h2 style="color:var(--red)">⚠ Danger zone</h2><p class="small muted">Remove ALL patients, visits and follow-ups — e.g. to clear the sample data before real use. This cannot be undone — download a backup first.</p><button class="btn danger" id="clr">Clear all patient data…</button></div>
       </div></div>`);
 
     if ($('#mypw', el)) $('#mypw', el).onclick = () => App.changePasswordModal();
@@ -42,13 +41,6 @@
     $('#qrcopy', el).onclick = () => navigator.clipboard.writeText(url).then(() => App.toast('Link copied', 'ok')).catch(() => App.toast(url));
     $('#qrprint', el).onclick = () => window.print();
     $('#ex1', el).onclick = () => { App.download('/admin/export/all?format=xlsx'); setTimeout(App.render, 1500); }; $('#ex2', el).onclick = () => { App.download('/admin/export/all?format=json'); setTimeout(App.render, 1500); };
-    $('#clr', el).onclick = () => {
-      const m = App.modal('Clear all patient data', h`<p>This deletes <b>every patient, visit, payment and follow-up</b>. Users and settings are kept. This cannot be undone — download a backup first.</p><label>Type DELETE to confirm</label><input id="cdel" autocomplete="off">`,
-        { footer: h`<button class="btn" data-x>Cancel</button><button class="btn danger" id="cgo">Delete everything</button>` });
-      m.$('[data-x]').onclick = m.close;
-      m.$('#cgo').onclick = async () => { try { const r = await App.post('/admin/clear-clinical-data', { confirm: m.$('#cdel').value }); m.close(); App.toast('All patient data cleared', 'ok'); App.refreshAlerts(); App.render(); } catch (e) { App.err(e); } };
-    };
-
     const userForm = (u) => {
       const m = App.modal(u ? `Edit ${u.name}` : 'Add staff user', h`<form id="uf" class="form-grid"><div class="span2"><label>Full name</label><input name="name" value="${u ? u.name : ''}" required></div>
         <div><label>Username</label><input name="username" value="${u ? u.username : ''}" ${u ? 'disabled' : 'required'} autocapitalize="none"></div>

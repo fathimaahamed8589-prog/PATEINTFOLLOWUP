@@ -70,11 +70,10 @@ const D = require('../server/db');
   ok(await call('POST', '/auth/change-password', { current: 'Desk#Pass789', next: 'Desk#Pass7890' }));
   ok(await call('GET', '/followups')); ok(await call('GET', '/analytics/month'), 403); ok(await call('GET', '/admin/users'), 403); ok(await call('GET', '/reports/revenue'), 403);
 
-  // empty-state + clear data
+  // the bulk-delete endpoint must no longer exist
   cookie = ''; ok(await call('POST', '/auth/login', { username: 'admin', password: 'Better#Pass456' }));
-  assert.strictEqual((await call('GET', '/admin/backup-status')).data.last, t); // export marks a fresh backup
-  ok(await call('POST', '/admin/clear-clinical-data', { confirm: 'DELETE' }));
-  assert.strictEqual((await call('GET', '/patients')).data.length, 0);
-  r = await call('POST', '/patients', { name: 'After Clear', mobile: '9000000001' }); ok(r); assert.strictEqual(r.data.pid, 'P00001'); // numbering restarts
+  ok(await call('POST', '/admin/clear-clinical-data', { confirm: 'DELETE' }), 404);
+  assert.strictEqual((await call('GET', '/patients')).data.length, 1); // data intact
+
   console.log('All smoke tests passed ✔'); srv.close(); process.exit(0);
 })().catch(e => { console.error('FAILED:', e); process.exit(1); });
