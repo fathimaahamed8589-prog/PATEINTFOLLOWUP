@@ -27,6 +27,12 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: 0, etag: true }));
 
+let readyPromise = null;
+const ensureReady = () => (readyPromise = readyPromise || prepare().catch(e => { readyPromise = null; throw e; }));
+app.use((req, res, next) => ensureReady().then(() => next(), e => {
+  console.error('Startup failed:', e.message);
+  res.status(500).json({ error: 'Server could not start: ' + e.message });
+}));
 app.use('/api', A.loadUser, A.csrfGuard);
 const wrap = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
 const log = (req, action, entity, id, detail) => audit(req.user, action, entity, id, detail, req.ip);
@@ -257,10 +263,12 @@ async function prepare() { // connect + create tables + first admin (also used b
   return kind;
 }
 async function start(port = process.env.PORT || 3000) {
-  const kind = await prepare();
+  const kind = await ensureReady();
   return new Promise(resolve => {
     const srv = app.listen(port, () => { console.log(`Clinic follow-up app on http://localhost:${srv.address().port} · database: ${kind} · clinic date ${today()}`); resolve(srv); });
   });
 }
 if (require.main === module) start().catch(e => { console.error('Startup failed:', e.message); process.exit(1); });
-module.exports = { app, start, prepare };
+// Export the Express app itself (what Vercel expects) and attach helpers for local start / tests.
+app.app = app; app.start = start; app.prepare = prepare;
+module.exports = app;
