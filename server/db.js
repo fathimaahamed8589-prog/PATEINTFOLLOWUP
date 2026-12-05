@@ -20,15 +20,14 @@ async function connect() {
     const { Pool, types } = require('pg');
     types.setTypeParser(20, v => parseInt(v, 10));   // bigint (COUNT/SUM) -> number
     types.setTypeParser(1700, v => parseFloat(v));    // numeric -> number
-    pool = new Pool({ connectionString: DATABASE_URL, max: parseInt(process.env.PG_POOL_MAX || '5', 10), idleTimeoutMillis: 30000, connectionTimeoutMillis: 20000,
+    pool = new Pool({ connectionString: DATABASE_URL, max: parseInt(process.env.PG_POOL_MAX || (process.env.VERCEL ? '1' : '5'), 10), idleTimeoutMillis: 30000, connectionTimeoutMillis: 20000,
       ssl: /sslmode=disable|localhost|127\.0\.0\.1/.test(DATABASE_URL) ? false : { rejectUnauthorized: false } });
     pool.on('error', e => console.error('Database pool error:', e.message));
     await pool.query('SELECT 1');
     return 'postgres';
   }
   if (IS_PROD) {
-    console.error('\nFATAL: DATABASE_URL is not set. In production the app needs a hosted Postgres (e.g. Neon) so patient data is never lost.\n');
-    process.exit(1);
+    throw new Error('DATABASE_URL is not set. In production the app needs a hosted Postgres database (e.g. Neon) so patient data is never lost. Add DATABASE_URL in your hosting settings.');
   }
   const { PGlite } = require('@electric-sql/pglite');
   const dir = process.env.PGLITE_MEMORY === '1' ? undefined : path.join(DATA_DIR, 'pgdata');

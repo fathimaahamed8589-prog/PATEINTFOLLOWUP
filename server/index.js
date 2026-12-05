@@ -251,12 +251,16 @@ async function ensureAdmin() {
   await run("INSERT INTO users (username, name, role, password_hash, must_change_password) VALUES ('admin','Clinic Admin','admin',?,1)", A.hashPassword(pw));
 }
 
-async function start(port = process.env.PORT || 3000) {
+async function prepare() { // connect + create tables + first admin (also used by the Vercel entry)
   const kind = await D.init();
   await ensureAdmin();
+  return kind;
+}
+async function start(port = process.env.PORT || 3000) {
+  const kind = await prepare();
   return new Promise(resolve => {
     const srv = app.listen(port, () => { console.log(`Clinic follow-up app on http://localhost:${srv.address().port} · database: ${kind} · clinic date ${today()}`); resolve(srv); });
   });
 }
 if (require.main === module) start().catch(e => { console.error('Startup failed:', e.message); process.exit(1); });
-module.exports = { app, start };
+module.exports = { app, start, prepare };

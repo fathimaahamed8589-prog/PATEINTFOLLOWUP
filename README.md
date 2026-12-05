@@ -45,6 +45,10 @@ npm test             # end-to-end API tests (real Postgres engine)
 Login is **off by default** (the app opens straight to the dashboard). Set `REQUIRE_LOGIN=true` to turn the sign-in screen and roles back on
 (first login `admin` / the `ADMIN_PASSWORD` you set, default `ChangeMe@123`, forced change). The app starts **empty** — no demo data.
 
+## 6a. Deploy on Vercel (uses `api/index.js` + `vercel.json`)
+In the Vercel project: Settings -> Environment Variables -> add `DATABASE_URL` (your Neon connection string, ideally the *pooled* one) -> Redeploy.
+Note: Vercel's free Hobby plan is for non-commercial use; a clinic should check Vercel's terms / use Pro.
+
 ## 6. Deploy free (Neon + Render)
 1. **Neon:** create a free account at neon.com -> new project -> copy the *connection string* (starts with `postgresql://`).
 2. **Render:** New -> Blueprint -> select this repo (uses `render.yaml`, free plan). When asked, paste the connection string as `DATABASE_URL`
